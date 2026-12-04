@@ -1,0 +1,95 @@
+    // ------------------------------------------------------------------ "send link from phone" mini server
+
+    private String localIp() {
+        try {
+            for (Enumeration<NetworkInterface> en = NetworkInterface.getNetworkInterfaces(); en.hasMoreElements(); ) {
+                NetworkInterface ni = en.nextElement();
+                for (Enumeration<InetAddress> ea = ni.getInetAddresses(); ea.hasMoreElements(); ) {
+                    InetAddress a = ea.nextElement();
+                    if (!a.isLoopbackAddress() && a instanceof Inet4Address) return a.getHostAddress();
+                }
+            }
+        } catch (Exception e) {
+            // ignore
+        }
+        return null;
+    }
+
+    private void updateIp() {
+        String ip = localIp();
+        if (ip == null) {
+            ipHint.setText("Not connected to a network.");
+        } else {
+            ipHint.setText("On your phone (same Wi-Fi) open http://" + ip + ":" + PORT + " to send links to this TV.");
+        }
+    }
+
+    private void startServer() {
+        Thread t = new Thread(new Runnable() {
+            public void run() {
+                try {
+                    server = new ServerSocket(PORT);
+                } catch (Exception e) {
+                    return;
+                }
+                while (true) {
+                    try {
+                        Socket s = server.accept();
+                        s.setSoTimeout(4000);
+                        handle(s);
+                    } catch (Exception e) {
+                        if (server == null || server.isClosed()) return;
+                    }
+                }
+            }
+        });
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private void handle(Socket s) throws Exception {
+        try {
+            BufferedReader r = new BufferedReader(new InputStreamReader(s.getInputStream(), "UTF-8"));
+            String line = r.readLine();
+            if (line == null) return;
+            String h;
+            while ((h = r.readLine()) != null && h.length() > 0) {
+                // skip headers
+            }
+            String msg = "";
+            String[] p = line.split(" ");
+            if (p.length > 1 && p[1].startsWith("/add?")) {
+                for (String kv : p[1].substring(5).split("&")) {
+                    if (kv.startsWith("u=")) {
+                        final String u = URLDecoder.decode(kv.substring(2), "UTF-8");
+                        if (u.trim().length() > 0) {
+                            runOnUiThread(new Runnable() {
+                                public void run() {
+                                    addLink(u, false);
+                                }
+                            });
+                            msg = "Sent! Look at your TV.";
+                        }
+                    }
+                }
+            }
+            String html = "<!DOCTYPE html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'>"
+                    + "<title>Send to TV</title></head><body style='font-family:sans-serif;padding:20px;font-size:18px'>"
+                    + "<h2>Send a TikTok link to your TV</h2><p style='color:green'>" + msg + "</p>"
+                    + "<form action='/add' method='get'><input name='u' style='width:100%;font-size:18px;padding:10px;box-sizing:border-box' placeholder='Paste TikTok link'>"
+                    + "<br><br><button style='font-size:18px;padding:10px 20px'>Send to TV</button></form></body></html>";
+            byte[] b = html.getBytes("UTF-8");
+            OutputStream o = s.getOutputStream();
+            o.write(("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: " + b.length
+                    + "\r\nConnection: close\r\n\r\n").getBytes("UTF-8"));
+            o.write(b);
+            o.flush();
+        } finally {
+            try {
+                s.close();
+            } catch (Exception e) {
+                // ignore
+            }
+        }
+    }
+}
