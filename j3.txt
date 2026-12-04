@@ -1,0 +1,181 @@
+    private void toast(String m) {
+        Toast.makeText(this, m, Toast.LENGTH_LONG).show();
+    }
+
+    private void showStatus(String t) {
+        status.setText(t);
+        status.setVisibility(View.VISIBLE);
+        handler.removeCallbacks(hideStatus);
+        handler.postDelayed(hideStatus, 3000);
+    }
+
+    private void showError(String m) {
+        errorShown = true;
+        playing = false;
+        spinner.setVisibility(View.GONE);
+        handler.removeCallbacks(timeoutRun);
+        errorView.setText(m + "\n\nOK = try again     Up / Down = skip     Back = video list");
+        errorView.setVisibility(View.VISIBLE);
+    }
+
+    // ------------------------------------------------------------------ links
+
+    private void loadLinks() {
+        String s = prefs.getString("links", "");
+        if (s == null || s.length() == 0) return;
+        for (String line : s.split("\n")) {
+            int t = line.indexOf('\t');
+            if (t > 0) {
+                ids.add(line.substring(0, t));
+                labels.add(line.substring(t + 1));
+            }
+        }
+    }
+
+    private void saveLinks() {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < ids.size(); i++) {
+            sb.append(ids.get(i)).append('\t').append(labels.get(i).replace('\n', ' ').replace('\t', ' ')).append('\n');
+        }
+        prefs.edit().putString("links", sb.toString()).apply();
+    }
+
+    private static String extractId(String s) {
+        if (s == null) return null;
+        String t = s.trim();
+        if (t.matches("\\d{10,25}")) return t;
+        Matcher m = Pattern.compile("(?:/video/|/photo/|player/v1/)(\\d{10,25})").matcher(t);
+        if (m.find()) return m.group(1);
+        return null;
+    }
+
+    private void addLink(String raw, final boolean playAfter) {
+        if (raw == null) return;
+        String s = raw.trim();
+        if (s.length() == 0) return;
+        Matcher um = Pattern.compile("https?://\\S+").matcher(s);
+        String found = um.find() ? um.group() : s;
+        final String url = found.startsWith("http") ? found : "https://" + found;
+
+        String id = extractId(url);
+        if (id != null) {
+            addEntry(id, url, playAfter);
+            return;
+        }
+        if (!url.toLowerCase().contains("tiktok.com")) {
+            toast("That doesn't look like a TikTok link.");
+            return;
+        }
+        toast("Looking up the link...");
+        new Thread(new Runnable() {
+            public void run() {
+                final String r = resolve(url);
+                runOnUiThread(new Runnable() {
+                    public void run() {
+                        if (r != null) {
+                            addEntry(r, url, playAfter);
+                        } else {
+                            toast("Couldn't find a video in that link.");
+                        }
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private void addEntry(String id, String label, boolean playAfter) {
+        int ex = ids.indexOf(id);
+        if (ex >= 0) {
+            if (playAfter) play(ex);
+            else toast("That video is already in the list.");
+            return;
+        }
+        ids.add(id);
+        labels.add(label);
+        saveLinks();
+        refreshList();
+        if (playAfter) play(ids.size() - 1);
+        else toast("Added to the list.");
+    }
+
+    /** Follows a short link (vm.tiktok.com, tiktok.com/t/...) to find the numeric video id. */
+    private static String resolve(String url) {
+        HttpURLConnection c = null;
+        try {
+            c = (HttpURLConnection) new URL(url).openConnection();
+            c.setInstanceFollowRedirects(true);
+            c.setConnectTimeout(8000);
+            c.setReadTimeout(8000);
+            c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36");
+            c.getResponseCode();
+            String id = extractId(c.getURL().toString());
+            if (id != null) return id;
+            InputStream in = c.getInputStream();
+            ByteArrayOutputStream o = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0 && o.size() < 262144) {
+                o.write(buf, 0, n);
+            }
+            in.close();
+            Matcher m = Pattern.compile("/video/(\\d{10,25})").matcher(o.toString("UTF-8"));
+            if (m.find()) return m.group(1);
+        } catch (Exception e) {
+            // fall through
+        } finally {
+            if (c != null) c.disconnect();
+        }
+        return null;
+    }
+
+    private void handleIntent(Intent i) {
+        if (i == null) return;
+        String a = i.getAction();
+        String t = null;
+        if (Intent.ACTION_VIEW.equals(a) && i.getDataString() != null) {
+            t = i.getDataString();
+        } else if (Intent.ACTION_SEND.equals(a)) {
+            t = i.getStringExtra(Intent.EXTRA_TEXT);
+        }
+        if (t != null) addLink(t, true);
+    }
+
+    // ------------------------------------------------------------------ player
+
+    private void ensureWeb() {
+        if (web != null) return;
+        web = new WebView(this);
+        web.setBackgroundColor(Color.BLACK);
+        web.setFocusable(false);
+        WebSettings ws = web.getSettings();
+        ws.setJavaScriptEnabled(true);
+        ws.setDomStorageEnabled(true);
+        ws.setMediaPlaybackRequiresUserGesture(false);
+        ws.setSupportZoom(false);
+        ws.setAllowFileAccess(false);
+        CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);
+        web.addJavascriptInterface(new Bridge(), "Android");
+        web.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
+                if (r != null && r.isForMainFrame()) {
+                    showError("Can't load the player. Check the TV's internet connection.");
+                }
+            }
+
+            @Override
+            public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail d) {
+                handler.post(new Runnable() {
+                    public void run() {
+                        destroyWeb();
+                        if (mode == MODE_PLAYER) {
+                            ensureWeb();
+                            showError("The player ran out of memory and was restarted.");
+                        }
+                    }
+                });
+                return true;
+            }
+        });
+        root.addView(web, 0, new FrameLayout.LayoutParams(MATCH, MATCH));
+    }
