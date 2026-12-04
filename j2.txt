@@ -1,0 +1,173 @@
+private void buildUi() {
+        root = new FrameLayout(this);
+        root.setBackgroundColor(Color.BLACK);
+
+        home = new LinearLayout(this);
+        home.setOrientation(LinearLayout.VERTICAL);
+        home.setPadding(dp(48), dp(28), dp(48), dp(20));
+        home.setBackgroundColor(0xFF111111);
+
+        home.addView(tv("TikTok Link Player", 28, Color.WHITE));
+        ipHint = tv("", 15, 0xFFAAAAAA);
+        home.addView(ipHint);
+
+        input = new EditText(this);
+        input.setHint("Paste or type a TikTok link");
+        input.setTextColor(Color.WHITE);
+        input.setHintTextColor(0xFF777777);
+        input.setSingleLine(true);
+        input.setTextSize(18);
+        home.addView(input, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        Button paste = button("Paste");
+        Button add = button("Add");
+        playBtn = button("Play");
+        Button settings = button("Settings");
+        row.addView(paste);
+        row.addView(add);
+        row.addView(playBtn);
+        row.addView(settings);
+        home.addView(row);
+
+        home.addView(tv("Pick a video to play it. Hold OK on a video to remove it.", 14, 0xFF888888));
+
+        list = new ListView(this);
+        adapter = new ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, new ArrayList<String>());
+        list.setAdapter(adapter);
+        home.addView(list, new LinearLayout.LayoutParams(MATCH, 0, 1f));
+
+        root.addView(home, new FrameLayout.LayoutParams(MATCH, MATCH));
+
+        spinner = new ProgressBar(this);
+        spinner.setVisibility(View.GONE);
+        FrameLayout.LayoutParams sp = new FrameLayout.LayoutParams(dp(56), dp(56), Gravity.CENTER);
+        root.addView(spinner, sp);
+
+        status = tv("", 18, Color.WHITE);
+        status.setBackgroundColor(0xAA000000);
+        status.setPadding(dp(14), dp(6), dp(14), dp(6));
+        status.setVisibility(View.GONE);
+        FrameLayout.LayoutParams stp = new FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP | Gravity.START);
+        stp.setMargins(dp(24), dp(24), 0, 0);
+        root.addView(status, stp);
+
+        errorView = tv("", 20, Color.WHITE);
+        errorView.setGravity(Gravity.CENTER);
+        errorView.setBackgroundColor(0xDD000000);
+        errorView.setPadding(dp(64), dp(32), dp(64), dp(32));
+        errorView.setVisibility(View.GONE);
+        root.addView(errorView, new FrameLayout.LayoutParams(MATCH, MATCH));
+
+        paste.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                pasteFromClipboard();
+            }
+        });
+        add.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                addLink(input.getText().toString(), false);
+                input.setText("");
+            }
+        });
+        playBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                play(Math.min(prefs.getInt("last", 0), Math.max(0, ids.size() - 1)));
+            }
+        });
+        settings.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                showSettings();
+            }
+        });
+        list.setOnItemClickListener(new android.widget.AdapterView.OnItemClickListener() {
+            public void onItemClick(android.widget.AdapterView<?> p, View v, int pos, long id) {
+                play(pos);
+            }
+        });
+        list.setOnItemLongClickListener(new android.widget.AdapterView.OnItemLongClickListener() {
+            public boolean onItemLongClick(android.widget.AdapterView<?> p, View v, int pos, long id) {
+                confirmRemove(pos);
+                return true;
+            }
+        });
+        playBtn.requestFocus();
+    }
+
+    private void pasteFromClipboard() {
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null && cm.hasPrimaryClip() && cm.getPrimaryClip().getItemCount() > 0) {
+                CharSequence t = cm.getPrimaryClip().getItemAt(0).coerceToText(this);
+                input.setText(t);
+            } else {
+                toast("Nothing to paste. Try sending the link from your phone instead.");
+            }
+        } catch (Exception e) {
+            toast("Couldn't read the clipboard.");
+        }
+    }
+
+    private void refreshList() {
+        adapter.clear();
+        for (int i = 0; i < labels.size(); i++) {
+            String l = labels.get(i);
+            if (l.length() > 90) l = l.substring(0, 90) + "...";
+            adapter.add((i + 1) + ".  " + l);
+        }
+        adapter.notifyDataSetChanged();
+        playBtn.setEnabled(!ids.isEmpty());
+    }
+
+    private void confirmRemove(final int pos) {
+        if (pos < 0 || pos >= ids.size()) return;
+        new AlertDialog.Builder(this)
+                .setTitle("Remove this video from the list?")
+                .setPositiveButton("Remove", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int w) {
+                        ids.remove(pos);
+                        labels.remove(pos);
+                        saveLinks();
+                        refreshList();
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void showSettings() {
+        final String[] names = {
+                "Play next video automatically",
+                "Loop the current video",
+                "Start muted",
+                "Show video description"
+        };
+        final boolean[] vals = {
+                prefs.getBoolean("autonext", true),
+                prefs.getBoolean("loop", false),
+                prefs.getBoolean("muted", false),
+                prefs.getBoolean("desc", true)
+        };
+        new AlertDialog.Builder(this)
+                .setTitle("Settings")
+                .setMultiChoiceItems(names, vals, new DialogInterface.OnMultiChoiceClickListener() {
+                    public void onClick(DialogInterface d, int which, boolean checked) {
+                        vals[which] = checked;
+                    }
+                })
+                .setPositiveButton("Save", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int w) {
+                        prefs.edit()
+                                .putBoolean("autonext", vals[0])
+                                .putBoolean("loop", vals[1])
+                                .putBoolean("muted", vals[2])
+                                .putBoolean("desc", vals[3])
+                                .apply();
+                        if (mode == MODE_PLAYER) loadVideo();
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+    
