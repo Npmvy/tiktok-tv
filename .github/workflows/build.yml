@@ -1,0 +1,182 @@
+name: Build APK
+on:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assemble project
+        run: |
+          set -e
+          mkdir -p app/src/main/java/com/tvplayer/tiktok app/src/main/assets app/src/main/res/drawable
+          cat > settings.gradle <<'END_0'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = 'TikTokLinkPlayer'
+          include ':app'
+          END_0
+          cat > build.gradle <<'END_1'
+          plugins {
+              id 'com.android.application' version '8.5.2' apply false
+          }
+          END_1
+          cat > app/build.gradle <<'END_2'
+          plugins {
+              id 'com.android.application'
+          }
+
+          android {
+              namespace 'com.tvplayer.tiktok'
+              compileSdk 34
+
+              defaultConfig {
+                  applicationId 'com.tvplayer.tiktok'
+                  minSdk 21
+                  targetSdk 31
+                  versionCode 1
+                  versionName '1.0'
+              }
+
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_1_8
+                  targetCompatibility JavaVersion.VERSION_1_8
+              }
+          }
+          END_2
+          cat > app/src/main/AndroidManifest.xml <<'END_3'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <uses-permission android:name="android.permission.INTERNET" />
+
+              <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+              <uses-feature android:name="android.software.leanback" android:required="false" />
+
+              <application
+                  android:allowBackup="false"
+                  android:hardwareAccelerated="true"
+                  android:icon="@drawable/ic_launcher"
+                  android:banner="@drawable/banner"
+                  android:label="TikTok Link Player"
+                  android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:configChanges="orientation|screenSize|keyboardHidden|keyboard|navigation|uiMode|screenLayout|smallestScreenSize"
+                      android:exported="true"
+                      android:launchMode="singleTask">
+
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                          <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+                      </intent-filter>
+
+                      <intent-filter>
+                          <action android:name="android.intent.action.VIEW" />
+                          <category android:name="android.intent.category.DEFAULT" />
+                          <category android:name="android.intent.category.BROWSABLE" />
+                          <data android:scheme="https" android:host="www.tiktok.com" />
+                          <data android:scheme="https" android:host="vm.tiktok.com" />
+                          <data android:scheme="https" android:host="vt.tiktok.com" />
+                          <data android:scheme="https" android:host="tiktok.com" />
+                      </intent-filter>
+
+                      <intent-filter>
+                          <action android:name="android.intent.action.SEND" />
+                          <category android:name="android.intent.category.DEFAULT" />
+                          <data android:mimeType="text/plain" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          END_3
+          cat > app/src/main/assets/player.html <<'END_4'
+          <!DOCTYPE html>
+          <html>
+          <head>
+          <meta name="viewport" content="width=device-width,initial-scale=1">
+          <style>
+          html,body{margin:0;height:100%;background:#000;overflow:hidden}
+          iframe{border:0;width:100%;height:100%}
+          </style>
+          </head>
+          <body>
+          <iframe id="p" src="__SRC__" allow="autoplay; fullscreen; encrypted-media"></iframe>
+          <script>
+          var f = document.getElementById('p');
+          function tt(type, val) {
+            try {
+              f.contentWindow.postMessage({'x-tiktok-player': true, type: type, value: val}, '*');
+            } catch (e) {}
+          }
+          window.addEventListener('message', function (e) {
+            if (e.source !== f.contentWindow) return;
+            var d = e.data;
+            if (typeof d === 'string') {
+              try { d = JSON.parse(d); } catch (x) { return; }
+            }
+            if (!d || !d['x-tiktok-player']) return;
+            try {
+              Android.onMsg(String(d.type), JSON.stringify(d.value === undefined ? null : d.value));
+            } catch (x) {}
+          });
+          </script>
+          </body>
+          </html>
+          END_4
+          cat > app/src/main/res/drawable/ic_launcher.xml <<'END_5'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="96dp" android:height="96dp"
+              android:viewportWidth="96" android:viewportHeight="96">
+              <path android:fillColor="#FE2C55" android:pathData="M16,8h64a8,8 0 0 1 8,8v64a8,8 0 0 1 -8,8H16a8,8 0 0 1 -8,-8V16a8,8 0 0 1 8,-8z" />
+              <path android:fillColor="#FFFFFF" android:pathData="M38,28L38,68L70,48z" />
+          </vector>
+          END_5
+          cat > app/src/main/res/drawable/banner.xml <<'END_6'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="320dp" android:height="180dp"
+              android:viewportWidth="320" android:viewportHeight="180">
+              <path android:fillColor="#111116" android:pathData="M0,0h320v180h-320z" />
+              <path android:fillColor="#FE2C55" android:pathData="M110,50h100a14,14 0 0 1 14,14v52a14,14 0 0 1 -14,14H110a14,14 0 0 1 -14,-14V64a14,14 0 0 1 14,-14z" />
+              <path android:fillColor="#FFFFFF" android:pathData="M148,68L148,112L186,90z" />
+          </vector>
+          END_6
+          for f in j1.txt j2.txt j3.txt j4.txt j5.txt; do cat "$f"; echo; done > app/src/main/java/com/tvplayer/tiktok/MainActivity.java
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: SDK setup
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" > /dev/null || true
+      - name: Build
+        run: gradle assembleDebug --no-daemon --stacktrace
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk TikTokLinkPlayer.apk
+          gh release create "apk-${{ github.run_number }}" TikTokLinkPlayer.apk --target "${{ github.sha }}" --title "Build ${{ github.run_number }}" --notes "Install TikTokLinkPlayer.apk on your TV"
+          
